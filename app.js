@@ -9,6 +9,7 @@ const DEFAULT_REPO = 'lautarovolcan/projectpool-data';
 const DATA_PATH = 'data.json';
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Projectpool+app&description=Lee+y+escribe+data.json+en+projectpool-data&expires_in=365&contents=write';
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#9a9aa2'];
+const RECENT = '~recently', RECENT_MAX = 6;            // sección fija del principio: no es una columna, es una vista
 const KEEP_DELETED = 120 * 864e5;                   // cuánto se recuerda un borrado para propagarlo a otros dispositivos
 
 // ---------- Utilidades ----------
@@ -36,6 +37,7 @@ function linkName(u) {
 }
 const icon = (d, n = 16) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const I = {
+  clock: icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 19),
   x: icon('<path d="M6 6l12 12M18 6L6 18"/>', 15),
   check: icon('<path d="m5 12.5 4.5 4.5L19 7.5" stroke-width="2.6"/>', 14),
   grip: icon('<path d="M5 9h14M5 15h14"/>', 15),
@@ -78,7 +80,13 @@ const colOf = c => columns().some(k => k.id === c.col) ? c.col : columns()[0].id
 const allCards = () => Object.values(state.data.cards).filter(c => !c.deleted);
 const activeCards = () => allCards().filter(c => !c.archived);
 const inCol = id => activeCards().filter(c => colOf(c) === id).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
-const touch = c => { c.updatedAt = Math.max(Date.now(), (c.updatedAt || 0) + 1); };
+const touch = c => { c.updatedAt = Math.max(Date.now(), (c.updatedAt || 0) + 1); c.usedAt = Date.now(); };
+// Lo último que se abrió, editó o movió. Mientras no haya suficiente historial se completa con "En curso".
+function recent() {
+  const used = activeCards().filter(c => c.usedAt).sort((a, b) => b.usedAt - a.usedAt).slice(0, RECENT_MAX);
+  return [...used, ...inCol('encurso').filter(c => !used.includes(c))].slice(0, RECENT_MAX);
+}
+const found = () => activeCards().filter(matches).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0) || columns().findIndex(k => k.id === colOf(a)) - columns().findIndex(k => k.id === colOf(b)) || a.pos - b.pos);
 const progress = c => ({ n: (c.tasks || []).length, done: (c.tasks || []).filter(t => t.done).length });
 function matches(c) {
   if (state.filter.size && !(c.labels || []).some(l => state.filter.has(l))) return false;
@@ -88,7 +96,7 @@ function matches(c) {
 }
 function addCard(title, col) {
   const last = inCol(col).at(-1), now = Date.now(), id = uid();
-  state.data.cards[id] = { id, title, col, pos: (last?.pos ?? 0) + 1024, labels: [...state.filter], tasks: [], links: [], notes: '', createdAt: now, updatedAt: now, movedAt: now };
+  state.data.cards[id] = { id, title, col, pos: (last?.pos ?? 0) + 1024, labels: [...state.filter], tasks: [], links: [], notes: '', createdAt: now, updatedAt: now, movedAt: now, usedAt: now };
   changed(); return id;
 }
 // Coloca el proyecto entre dos vecinos. La posición tiene su propia fecha: moverlo en un dispositivo no pisa lo editado en otro.
@@ -125,12 +133,12 @@ function normalize(d) {                             // por si el JSON viene edit
 // ---------- Tablero ----------
 const boardEl = $('#board'), tabsEl = $('#tabs');
 
-function cardHTML(c) {
+function cardHTML(c, where) {
   const p = progress(c), next = (c.tasks || []).find(t => !t.done);
   const labels = state.data.labels.filter(l => (c.labels || []).includes(l.id));
   const links = (c.links || []).length, notes = !!(c.notes || '').trim();
   return `<article class="card" data-id="${esc(c.id)}" tabindex="0" role="button">
-    ${labels.length ? `<div class="card-labels">${labels.map(l => `<span><i class="dot" style="--c:${color(l.color)}"></i>${esc(l.name)}</span>`).join('')}</div>` : ''}
+    ${labels.length || where ? `<div class="card-labels">${labels.map(l => `<span><i class="dot" style="--c:${color(l.color)}"></i>${esc(l.name)}</span>`).join('')}${where ? `<em>${esc(where)}</em>` : ''}</div>` : ''}
     <div class="card-title">${esc(c.title) || 'Sin título'}</div>
     ${next ? `<div class="card-next"><i class="tick" data-tick="${esc(next.id)}" title="Marcar como hecha"></i><span>${esc(next.text)}</span></div>` : ''}
     ${p.n || links || notes ? `<div class="card-meta">
@@ -145,25 +153,29 @@ function renderBoard() {
   if (drag) { drag.stale = true; return; }
   const left = boardEl.scrollLeft, tops = Object.fromEntries($$('.col', boardEl).map(e => [e.dataset.col, $('.col-list', e).scrollTop]));
   const filtering = state.q || state.filter.size;
-  boardEl.innerHTML = columns().map(k => {
+  const first = filtering ? found() : recent(), name = Object.fromEntries(columns().map(k => [k.id, k.name]));
+  boardEl.innerHTML = `<section class="col recent" data-col="${RECENT}" aria-label="${filtering ? 'Resultados' : 'Recently'}">
+      <header class="col-head"><h2 class="col-name">${filtering ? 'Resultados' : 'Recently'}</h2>${filtering ? `<span class="col-count">${first.length}</span>` : ''}</header>
+      <div class="col-list">${first.map(c => cardHTML(c, name[colOf(c)])).join('')}<p class="col-empty">${filtering ? 'Nada coincide con el filtro.' : 'Los proyectos que abras van a aparecer acá.'}</p></div>
+    </section>` + columns().map(k => {
     const all = inCol(k.id), vis = all.filter(matches);
     return `<section class="col" data-col="${esc(k.id)}" aria-label="${esc(k.name)}">
       <header class="col-head"><h2 class="col-name">${esc(k.name)}</h2><span class="col-count">${filtering ? `${vis.length} de ${all.length}` : all.length}</span>
         <button class="icon-btn" data-list="columns" aria-label="Editar columnas">${I.dots}</button></header>
-      <div class="col-list">${vis.map(cardHTML).join('')}<p class="col-empty">${filtering && all.length ? 'Nada coincide con el filtro.' : 'Sin proyectos.'}</p></div>
+      <div class="col-list">${vis.map(c => cardHTML(c)).join('')}<p class="col-empty">${filtering && all.length ? 'Nada coincide con el filtro.' : 'Sin proyectos.'}</p></div>
       <div class="col-foot">${state.composing === k.id ? `<form class="composer" data-compose="${esc(k.id)}">
           <textarea rows="2" placeholder="Nombre del proyecto" aria-label="Nombre del proyecto" enterkeyhint="done">${esc(state.draft)}</textarea>
           <div class="row"><button class="btn primary">Añadir</button><button type="button" class="icon-btn" data-cancel aria-label="Cancelar">✕</button></div>
         </form>` : `<button class="add-btn" data-add="${esc(k.id)}">+ Añadir proyecto</button>`}</div>
     </section>`;
-  }).join('') + '<button class="new-col" data-list="columns">+ Columna</button>';
+  }).join('') + '<button class="new-col" data-list="columns" aria-label="Añadir columna" title="Añadir columna">+</button>';
   boardEl.scrollLeft = left;
   $$('.col', boardEl).forEach(e => { $('.col-list', e).scrollTop = tops[e.dataset.col] || 0; });
   renderTabs();
 }
 function renderTabs() {
   const i = currentCol();
-  tabsEl.innerHTML = columns().map((k, n) => `<button class="tab" data-tab="${n}" data-col="${esc(k.id)}" aria-current="${n === i}">${esc(k.name)}<small>${inCol(k.id).filter(matches).length}</small></button>`).join('');
+  tabsEl.innerHTML = `<button class="tab tab-recent" data-tab="0" aria-label="Recently" aria-current="${i === 0}">${I.clock}</button>` + columns().map((k, n) => `<button class="tab" data-tab="${n + 1}" data-col="${esc(k.id)}" aria-current="${n + 1 === i}">${esc(k.name)}<small>${inCol(k.id).filter(matches).length}</small></button>`).join('');
 }
 function renderFilters() {
   const used = new Set(activeCards().flatMap(c => c.labels || []));
@@ -174,7 +186,8 @@ function renderFilters() {
 }
 function render() { renderFilters(); renderBoard(); setSync(); }
 
-const currentCol = () => Math.min(columns().length - 1, Math.max(0, Math.round(boardEl.scrollLeft / (boardEl.clientWidth || 1))));
+const currentCol = () => Math.min(columns().length,      // 0 = Recently
+  Math.max(0, Math.round(boardEl.scrollLeft / (boardEl.clientWidth || 1))));
 function goCol(i, smooth = true) {
   const el = $$('.col', boardEl)[i]; if (!el) return;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -241,7 +254,7 @@ $('#q').addEventListener('keydown', e => {
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || $('dialog[open]') || e.target.matches('input, textarea')) return;
   if (e.key === '/') { e.preventDefault(); $('#q').focus(); }
-  if (e.key === 'n') { e.preventDefault(); compose(columns()[isDesktop() ? 0 : currentCol()].id); }
+  if (e.key === 'n') { e.preventDefault(); const i = isDesktop() ? 0 : Math.max(0, currentCol() - 1); if (!isDesktop()) goCol(i + 1, false); compose(columns()[i].id); }
 });
 document.addEventListener('click', e => { const b = e.target.closest('[data-list]'); if (b) openList(b.dataset.list); });
 
@@ -265,7 +278,8 @@ function startDrag(x, y) {
   ghost.classList.add('ghost-card'); ghost.removeAttribute('data-id'); ghost.setAttribute('aria-hidden', 'true');
   ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
   slot.className = 'slot'; slot.style.height = r.height + 'px';
-  document.body.append(ghost); el.after(slot); el.style.display = 'none';
+  document.body.append(ghost); el.after(slot);
+  const twins = $$('.card', boardEl).filter(c => c.dataset.id === id); twins.forEach(c => { c.style.display = 'none'; });   // en Recently hay una copia
   drag = { el, id, pid, ghost, slot, isTouch, dx: x - r.left, dy: y - r.top, x, y, edge: 0, hover: null };
   document.body.classList.add('dragging');
   suppressClick = true;
@@ -277,17 +291,17 @@ function moveDrag(x, y) {
   drag.ghost.style.transform = `translate(${x - drag.dx}px, ${y - drag.dy}px) rotate(1.5deg)`;
   const under = document.elementFromPoint(x, y);
   // soltar sobre una pestaña (móvil): tras una pausa el tablero va a esa columna
-  const tab = under?.closest('.tab');
+  const tab = under?.closest('.tab[data-col]');
   if (tab !== drag.hover) {
     drag.hover?.classList.remove('drop'); clearTimeout(drag.tabTimer); drag.hover = tab || null;
     if (tab) { tab.classList.add('drop'); drag.tabTimer = setTimeout(() => goCol(+tab.dataset.tab), 380); }
   }
   if (tab) return;
-  let col = under?.closest('.col');
-  if (!col && isDesktop()) col = $$('.col', boardEl).find(c => { const r = c.getBoundingClientRect(); return x >= r.left - 7 && x <= r.right + 7; });
+  let col = under?.closest('.col:not(.recent)');
+  if (!col && isDesktop()) col = $$('.col:not(.recent)', boardEl).find(c => { const r = c.getBoundingClientRect(); return x >= r.left - 7 && x <= r.right + 7; });
   if (!col) return;
   const list = $('.col-list', col);
-  const before = $$('.card', list).filter(c => c !== drag.el).find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  const before = $$('.card', list).filter(c => c.dataset.id !== drag.id).find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
   const ref = before || $('.col-empty', list);
   if (drag.slot.nextElementSibling !== ref || drag.slot.parentElement !== list) list.insertBefore(drag.slot, ref);
 }
@@ -317,16 +331,17 @@ function endDrag(commit) {
   let target = null;
   if (commit) {
     if (d.hover) { const id = d.hover.dataset.col; if (colOf(card(d.id)) !== id) target = { col: id }; }   // al final de esa columna
-    else {
-      const sib = (dir) => { let n = d.slot[dir]; while (n && (n === d.el || !n.classList.contains('card'))) n = n[dir]; return n?.dataset.id; };
+    else if (!d.slot.closest('.recent')) {
+      const sib = (dir) => { let n = d.slot[dir]; while (n && (n.dataset.id === d.id || !n.classList.contains('card'))) n = n[dir]; return n?.dataset.id; };
       target = { col: d.slot.closest('.col').dataset.col, prev: sib('previousElementSibling'), next: sib('nextElementSibling') };
     }
   }
-  d.ghost.remove(); d.slot.remove(); d.el.style.display = '';
+  d.ghost.remove(); d.slot.remove();
   const c = card(d.id);
   if (target && c && !c.deleted) {
     const l = inCol(target.col).filter(matches), i = l.indexOf(c);
     const samePlace = i >= 0 && !d.hover && l[i - 1]?.id === target.prev && l[i + 1]?.id === target.next;
+    if (!samePlace) c.usedAt = Date.now();
     if (!samePlace) placeCard(d.id, target.col, target.prev, target.next);
   }
   render();
@@ -434,6 +449,7 @@ function openCard(id) {
   if (!card(id) || card(id).deleted) return;
   state.open = id; renderCard(); cardDlg.showModal(); cardBody.scrollTop = 0;
   $$('textarea', cardBody).forEach(fit);
+  card(id).usedAt = Date.now(); changed();
 }
 function editCard(fn) { const c = card(state.open); if (!c) return; fn(c); touch(c); changed(); }
 
@@ -491,7 +507,7 @@ cardBody.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const c = card(state.open);
   if (b.dataset.move) {
-    if (b.dataset.move !== colOf(c)) placeCard(c.id, b.dataset.move);
+    if (b.dataset.move !== colOf(c)) c.usedAt = Date.now(), placeCard(c.id, b.dataset.move);
     $$('[data-move]', cardBody).forEach(x => x.setAttribute('aria-pressed', x === b));
   } else if (b.dataset.label) {
     const id = b.dataset.label, on = !c.labels.includes(id);
@@ -634,8 +650,9 @@ function merge(local, remote) {
     if (!o) { if (!l.deleted || Date.now() - l.updatedAt < KEEP_DELETED) out.cards[id] = l; continue; }
     const content = (l.updatedAt || 0) > (o.updatedAt || 0) ? l : o;
     if (content.deleted || l.deleted || o.deleted) { out.cards[id] = content; continue; }
-    const place = (l.movedAt || 0) > (o.movedAt || 0) ? l : o;
+    const place = (l.movedAt || 0) > (o.movedAt || 0) ? l : o, usedAt = Math.max(l.usedAt || 0, o.usedAt || 0);
     out.cards[id] = content === place ? content : { ...content, col: place.col, pos: place.pos, movedAt: place.movedAt };
+    if ((out.cards[id].usedAt || 0) !== usedAt) out.cards[id] = { ...out.cards[id], usedAt };
   }
   for (const k of ['columns', 'labels']) if ((local[k + 'UpdatedAt'] || 0) > (r[k + 'UpdatedAt'] || 0)) { out[k] = local[k]; out[k + 'UpdatedAt'] = local[k + 'UpdatedAt']; }
   return out;
@@ -762,10 +779,6 @@ $('#wToken').addEventListener('keydown', e => { if (e.key === 'Enter') welcomeCo
 // ---------- Inicio ----------
 state.data = normalize(state.data);
 render();
-{ // en el móvil arranca en "En curso" si existe; si no, en la primera columna con proyectos
-  const i = columns().findIndex(k => k.id === 'encurso');
-  if (!isDesktop() && i > 0) { goCol(i, false); renderTabs(); }
-}
 if (state.cfg.token) sync();
 else if (!loadJSON(LS.local, false)) {
   $('#wRepo').value = DEFAULT_REPO; $('#wReuse').hidden = !serviciosToken();
