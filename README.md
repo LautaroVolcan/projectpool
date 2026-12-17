@@ -1,4 +1,4 @@
-# Proyectos
+# Projectpool
 
 Tablero personal para organizar proyectos: cada proyecto es una tarjeta con etiquetas, tareas, links y notas. Funciona en el móvil y en el ordenador, y se instala como app (Compartir → Añadir a pantalla de inicio).
 

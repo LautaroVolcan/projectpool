@@ -1,4 +1,4 @@
-/* Proyectos — tablero personal
+/* Projectpool — tablero personal
    Datos: localStorage (caché) + data.json en un repo privado de GitHub (sync). */
 'use strict';
 
@@ -7,7 +7,7 @@ const LS = { data: 'proyectos.data', cfg: 'proyectos.cfg', dirty: 'proyectos.dir
 const SERVICIOS_CFG = 'servicios.cfg';              // misma web (github.io) → mismo localStorage
 const DEFAULT_REPO = 'lautarovolcan/projectpool-data';
 const DATA_PATH = 'data.json';
-const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Proyectos+app&description=Lee+y+escribe+data.json+en+projectpool-data&expires_in=365&contents=write';
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=Projectpool+app&description=Lee+y+escribe+data.json+en+projectpool-data&expires_in=365&contents=write';
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#9a9aa2'];
 const KEEP_DELETED = 120 * 864e5;                   // cuánto se recuerda un borrado para propagarlo a otros dispositivos
 
@@ -658,7 +658,7 @@ async function doSync() {
       rev = state.rev; merged = merge(state.data, remote);
       if (remote && same(merged, remote)) break;
       const r = await gh(DATA_PATH, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: `Proyectos: actualización ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, content: b64enc(JSON.stringify(merged, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
+        body: JSON.stringify({ message: `Projectpool: actualización ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, content: b64enc(JSON.stringify(merged, null, 1) + '\n'), ...(sha ? { sha } : {}) }) });
       if (r.ok) break;
       if ((r.status === 409 || r.status === 422) && attempt < 3) { await new Promise(f => setTimeout(f, 300 * (attempt + 1))); continue; }   // otro dispositivo guardó en el medio
       throw new Error(r.status === 403 || r.status === 404 ? `El token no tiene acceso de escritura a ${state.cfg.repo}` : `Error al guardar (${r.status})`);
@@ -728,7 +728,7 @@ $('#forgetBtn').addEventListener('click', () => {
 });
 $('#exportBtn').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(state.data, null, 1)], { type: 'application/json' });
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `proyectos-${new Date().toISOString().slice(0, 10)}.json` });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `projectpool-${new Date().toISOString().slice(0, 10)}.json` });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $('#importInput').addEventListener('change', async e => {
